@@ -257,7 +257,12 @@
 }
 .theme-credit a:hover { color: var(--foreground); }
 .theme-credit a:focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; border-radius: 2px; }
-.credit-mark { font-weight: 400; letter-spacing: 0.22em; margin-right: -0.22em; }
+/* 页脚署名 (KENSO/CFSM)：品牌 600 + 淡斜杠 + 平台 400，斜杠不占字距 ——
+   「KENSO」与「CFSM」各自带 0.22em 字距，斜杠自己 letter-spacing: 0：
+   于是 O→/ 的间距 = 字距 + 侧边空隙、/→C 只剩侧边空隙，读起来是贴在一起的 KENSO/CFSM。 */
+.credit-brand { font-weight: 600; letter-spacing: 0.22em; }
+.credit-slash { font-weight: 300; opacity: 0.35; letter-spacing: 0; }
+.credit-kind { font-weight: 400; letter-spacing: 0.22em; margin-right: -0.22em; }
 
 /* ---------------------------------------------------------------- 离线 / 等待上报 / 未接入
 

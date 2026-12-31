@@ -515,10 +515,12 @@ export default function App() {
           整串仍是源码仓库链接，悬停转前景色（不画下划线）；末尾字距用负 margin 抵消。
           样式见 index.css 的 .theme-credit。 */}
       <footer className="mx-auto mt-2 w-full max-w-[1080px] border-t px-4 pb-5 pt-4 sm:mt-0 sm:border-t-0 sm:px-6 sm:pb-5 sm:pt-1">
-        <p className="theme-credit text-center sm:pr-3 sm:text-right">
+        <p className="theme-credit text-center sm:text-right">
           {/* ★REPO_URL 是常量（非空），原来那个三元里的 else 分支永远走不到 —— 2026-10-18 删。 */}
           <a href={REPO_URL} target="_blank" rel="noreferrer" aria-label={`Kenso · ${SITE_KIND_LABEL}源码仓库`} title={`Kenso — ${SITE_KIND_LABEL} · 查看源码`}>
-            <span className="credit-mark">KENSO / {SITE_KIND}</span>
+            <span className="credit-brand">KENSO</span>
+            <span className="credit-slash" aria-hidden="true">/</span>
+            <span className="credit-kind">{SITE_KIND}</span>
           </a>
         </p>
         {/* CF-Server-Monitor 主题商店的硬性要求：页脚展示 Powered by，并链回主项目（带 version 提示）。 */}

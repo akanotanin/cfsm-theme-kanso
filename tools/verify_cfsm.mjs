@@ -558,7 +558,6 @@ async function gotoFresh(b, url, cookie) {
   await sleep(150)
 }
 
-const mark = (s) => console.log(`▶ ${s}`)
 const CARDS = `document.querySelectorAll('[data-node-card]').length`
 
 async function main() {
@@ -568,7 +567,7 @@ async function main() {
   await b.send("Runtime.enable")
   await b.send("Page.enable")
   await b.send("Network.enable")
-  await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+  await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: Number(process.env.CFSM_DPR || 1), mobile: false })
   const base = `http://127.0.0.1:${PORT}`
 
   // 硬看门狗：Linux 上 headless Chrome / CDP 偶发卡住时别把作业挂到 6 分钟超时。
@@ -616,6 +615,8 @@ async function main() {
     assert("① Powered by 链接 title 带 version", /v2\.8\.8/.test(linkTitle), linkTitle)
     const credit = await b.evalJS(`document.querySelector('.theme-credit')?.innerText || ''`)
     assert("① 页脚署名 KENSO / CFSM", /KENSO\s*\/\s*CFSM/i.test(credit), credit)
+    const creditAlign = await b.evalJS(`(() => { const a=document.querySelector('.theme-credit a')?.getBoundingClientRect(); const p=document.querySelector('.powered-by a')?.getBoundingClientRect(); return a && p ? { ar: Math.round(a.right*10)/10, pr: Math.round(p.right*10)/10, diff: Math.round(Math.abs(a.right-p.right)*10)/10 } : null })()`)
+    assert("① 页脚署名与 Powered by 两行右对齐（右沿差 ≤1.5px）", Boolean(creditAlign) && creditAlign.diff <= 1.5, JSON.stringify(creditAlign))
     const flagInfo = await b.evalJS(`(() => { const img = document.querySelector('[data-node-card] img[alt="JP"]'); return img ? { src: img.getAttribute('src'), nw: img.naturalWidth } : null })()`)
     assert("① 旗帜走 /flags/jp.svg（小写）且加载成功", Boolean(flagInfo) && /\/flags\/jp\.svg$/.test(flagInfo.src) && flagInfo.nw > 0, JSON.stringify(flagInfo))
     const ext = log.requests.filter((r) => !r.pathname.startsWith("/api/"))
@@ -824,7 +825,7 @@ async function main() {
     const mobD = await b.evalJS(`({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`)
     assert("⑨ 手机上详情页图表渲染且无横向溢出", mobDetail && mobD.sw <= mobD.iw + 1, JSON.stringify(mobD))
     await shot(b, "cfsm-detail-mobile.png")
-    await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+    await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: Number(process.env.CFSM_DPR || 1), mobile: false })
   } finally {
     clearTimeout(watchdog)
     try { b.ws?.close() } catch { /* 忽略 */ }
