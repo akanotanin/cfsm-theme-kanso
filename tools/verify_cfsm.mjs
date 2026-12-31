@@ -531,7 +531,7 @@ async function startBrowser() {
       await sleep(every)
     }
   }
-  return { chrome, send, evalJS, waitFor }
+  return { chrome, send, evalJS, waitFor, ws }
 }
 
 const results = []
@@ -558,6 +558,7 @@ async function gotoFresh(b, url, cookie) {
   await sleep(150)
 }
 
+const mark = (s) => console.log(`▶ ${s}`)
 const CARDS = `document.querySelectorAll('[data-node-card]').length`
 
 async function main() {
@@ -570,8 +571,20 @@ async function main() {
   await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
   const base = `http://127.0.0.1:${PORT}`
 
+  // 硬看门狗：Linux 上 headless Chrome / CDP 偶发卡住时别把作业挂到 6 分钟超时。
+  let lastStage = "启动"
+  const WATCHDOG_MS = Number(process.env.VERIFY_WATCHDOG_MS || 300000)
+  const watchdog = setTimeout(() => {
+    console.error(`\n⏱ 验收脚本超过 ${Math.round(WATCHDOG_MS / 1000)}s 仍未结束（最后阶段：${lastStage}），中止`)
+    try { b.chrome.kill() } catch { /* 忽略 */ }
+    try { server.close() } catch { /* 忽略 */ }
+    process.exit(2)
+  }, WATCHDOG_MS)
+  watchdog.unref?.()
+
   try {
     /* ============================================================ ① 匿名公开站 */
+    lastStage = "① 匿名公开站"; console.log("▶ " + lastStage)
     state.siteConfig.is_public = true
     await gotoFresh(b, `${base}/#/`)
     const ready = await b.waitFor(`${CARDS} >= 2`, 10000)
@@ -648,6 +661,7 @@ async function main() {
     await shot(b, "cfsm-home-anon.png")
 
     /* ============================================================ ② 列表 → 详情 */
+    lastStage = "② 列表 → 详情"; console.log("▶ " + lastStage)
     const wsBefore = log.wsConnections.length
     // 重新拉一次列表（刚才 WS 推过一台 cpu 变化，卡片按名字找稳定的第一张）
     await b.evalJS(`document.querySelector('[data-node-card]').click(); true`)
@@ -691,6 +705,7 @@ async function main() {
     assert("② 回列表后 WS 重新 subscribe=all", wsBack?.subscribe === "all", JSON.stringify(wsBack))
 
     /* ============================================================ ③ 深链直开详情 */
+    lastStage = "③ 深链直开详情"; console.log("▶ " + lastStage)
     await gotoFresh(b, `${base}/#/server/${ID_A}`)
     const deepReady = await b.waitFor(`document.querySelector('[data-chart]') !== null`, 10000)
     assert("③ 深链详情页渲染", deepReady, `hash=${String(await b.evalJS(`location.hash`))}`)
@@ -706,6 +721,7 @@ async function main() {
     assert("③ 回列表后 WS 订阅 all", log.wsConnections[log.wsConnections.length - 1]?.subscribe === "all")
 
     /* ============================================================ ④ 站长没有主题设置 */
+    lastStage = "④ 站长没有主题设置"; console.log("▶ " + lastStage)
     state.servers = makeServers()
     await gotoFresh(b, `${base}/#/`, true)
     await b.waitFor(`${CARDS} >= 2`, 10000)
@@ -714,6 +730,7 @@ async function main() {
     assert("④ 没有发过 POST /api/theme_options", log.requests.filter((r) => r.pathname === "/api/theme_options").length === 0)
 
     /* ============================================================ ⑤ 私有站未登录 → 跳后台登录 */
+    lastStage = "⑤ 私有站未登录 → 跳后台登录"; console.log("▶ " + lastStage)
     state.siteConfig.is_public = false
     await gotoFresh(b, `${base}/#/`)
     await sleep(900)
@@ -721,6 +738,7 @@ async function main() {
     assert("⑤ 私有站未登录跳到 /admin#/admin", /^\/admin(#\/admin)?/.test(loc), loc)
 
     /* ============================================================ ⑦ 私有站 + 已登录 */
+    lastStage = "⑦ 私有站 + 已登录"; console.log("▶ " + lastStage)
     await gotoFresh(b, `${base}/#/server/${ID_A}`, true)
     const privReady = await b.waitFor(`document.querySelector('[data-chart]') !== null`, 10000)
     assert("⑦ 私有站带登录 cookie 可看详情", privReady)
@@ -733,6 +751,7 @@ async function main() {
       log.requests.some((r) => r.pathname === "/api/history/all" && r.search.includes("hours=168")) && before7d === 0 && String(await b.evalJS(`location.pathname`)) === "/")
 
     /* ============================================================ ⑥ 跟随站点外观 */
+    lastStage = "⑥ 跟随站点外观"; console.log("▶ " + lastStage)
     state.siteConfig.is_public = true
     state.siteConfig.preferred_theme = "dark"
     await gotoFresh(b, `${base}/#/`)
@@ -742,6 +761,7 @@ async function main() {
     state.siteConfig.preferred_theme = "auto"
 
     /* ============================================================ ⑧ Turnstile */
+    lastStage = "⑧ Turnstile"; console.log("▶ " + lastStage)
     state.siteConfig.turnstile_enabled = true
     state.siteConfig.turnstile_site_key = "site-key-1"
     const injected = await b.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -789,6 +809,7 @@ async function main() {
     state.siteConfig.turnstile_site_key = ""
 
     /* ============================================================ ⑨ 手机视口（390×844） */
+    lastStage = "⑨ 手机视口（390×844）"; console.log("▶ " + lastStage)
     state.servers = makeServers()
     await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await gotoFresh(b, `${base}/#/`)
@@ -805,17 +826,21 @@ async function main() {
     await shot(b, "cfsm-detail-mobile.png")
     await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
   } finally {
+    clearTimeout(watchdog)
+    try { b.ws?.close() } catch { /* 忽略 */ }
     try { b.chrome.kill() } catch { /* 忽略 */ }
     server.close()
   }
 
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length} PASS / ${failed.length} FAIL`)
-  if (failed.length) process.exitCode = 1
+  // 显式退出：Linux 上 headless Chrome 的子进程 / CDP WebSocket 可能留一个句柄，
+  // 只设 exitCode 会让作业「跑完了却不结束」（GitHub Actions 上挂到超时）。
+  process.exit(failed.length ? 1 : 0)
 }
 
 main().catch((e) => {
   console.error(e)
-  process.exitCode = 1
   try { server.close() } catch { /* 忽略 */ }
+  process.exit(1)
 })
