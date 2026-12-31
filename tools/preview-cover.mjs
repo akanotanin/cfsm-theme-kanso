@@ -1,7 +1,7 @@
 // 生成主题预览封面 preview.png（面板主题卡片上的封面 / README 顶部大图）。
 //
 // 2026-12-31 晚：封面定稿为「小文字 + 大人物 + 大卡片」——
-//   左上 kicker / 大字标 kanso + 品牌绿点 / 副标题（整块缩了一档、上移）
+//   左上 kicker / 大字标 KENSO + 品牌绿点 / 副标题（整块缩了一档、上移）
 //   左下角色立绘（比上一版放大 1/3，贴底出血）
 //   右侧两张真实节点卡片（放大约 1/5，仍然 HK 在前、Frankfurt 在后轻叠放）
 // 站长原话：「把人物和服务器卡片放大，文字变小试试呢」。
@@ -93,7 +93,7 @@ h1{display:flex;align-items:baseline;font-size:150px;line-height:.84;letter-spac
 <img class="mascot" src="${mascot}" alt="">
 <div class="copy">
   <div class="kicker">Monitor Theme</div>
-  <h1>kanso<span class="hd"></span></h1>
+  <h1>KENSO<span class="hd"></span></h1>
   <div class="sub">极简探针（Monitor）主题</div>
 </div>
 <div class="cards">

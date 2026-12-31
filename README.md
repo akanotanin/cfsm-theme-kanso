@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="preview-cover.png" alt="kanso — CF-Server-Monitor 主题封面" width="920" />
-  <h1>kanso</h1>
+  <img src="preview-cover.png" alt="KENSO — CF-Server-Monitor 主题封面" width="920" />
+  <h1>KENSO</h1>
   <p><strong>CF-Server-Monitor 主题</strong> — 读数、流量与价格一眼看全的简约监控前端</p>
   <p>
     <code>React 19</code> · <code>Vite</code> · <code>Tailwind CSS 4</code> · <code>WebSocket 实时</code> · <code>MIT</code>
@@ -24,7 +24,7 @@
 
 <table>
   <tr>
-    <td colspan="2" align="center"><img src="preview.png" alt="kanso 首页（桌面）" width="920" /></td>
+    <td colspan="2" align="center"><img src="preview.png" alt="KENSO 首页（桌面）" width="920" /></td>
   </tr>
   <tr>
     <td colspan="2" align="center">首页（桌面）</td>
@@ -43,7 +43,7 @@
 
 ### 方式一：官方主题商店
 
-1. 进入后台 → **主题商店**，找到 **kanso**（主题 id `kanso`）。
+1. 进入后台 → **主题商店**，找到 **KENSO**（主题 id `kanso`）。
 2. 点「预览」确认效果，再点「应用」。
 
 主题商店会跟进仓库 `build` 分支的更新（按 commit 锁定版本）；想固定版本可在方式二里填 `build` 上的具体 commit。

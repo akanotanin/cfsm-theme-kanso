@@ -38,5 +38,5 @@
     "typescript": "~6.0.2",
     "vite": "^8.2.2"
   },
-  "description": "CF-Server-Monitor 的 kanso 主题：单档简约卡片、详情页交互图表与多线路延迟"
+  "description": "CF-Server-Monitor 的 KENSO 主题：单档简约卡片、详情页交互图表与多线路延迟"
 }
