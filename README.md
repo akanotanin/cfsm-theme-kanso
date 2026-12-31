@@ -41,7 +41,14 @@
 
 ## 安装
 
-### 方式一：自定义主题 URL
+### 方式一：官方主题商店
+
+1. 进入后台 → **主题商店**，找到 **kanso**（主题 id `kanso`）。
+2. 点「预览」确认效果，再点「应用」。
+
+主题商店会跟进仓库 `build` 分支的更新（按 commit 锁定版本）；想固定版本可在方式二里填 `build` 上的具体 commit。
+
+### 方式二：自定义主题 URL
 
 1. 进入后台 → **主题商店** → 底部展开「**自定义主题 URL**」。
 2. 填入：
@@ -53,9 +60,9 @@
 3. 点「预览」确认效果，没问题再点「应用自定义主题」。
 
 - 填 `build` 分支会自动跟进最新构建（分支缓存约 1 小时）；填 `build` 上的具体 commit（40 位）可固定版本（缓存 24 小时）。
-- 需要支持 `theme_options` 的较新版本 CF-Server-Monitor（用到 `/api/config` 的 `preferred_theme`、`/api/servers` 的 `ping[] / loss[]` 窗口等字段）。
+- 需要支持 `preferred_theme`、`/api/servers`、`/api/history/all` 等字段的较新版本 CF-Server-Monitor。
 
-### 方式二：纯静态托管
+### 方式三：纯静态托管
 
 ```bash
 API_BASE=https://your-worker.example.com npm run build
@@ -91,7 +98,7 @@ src/
 ├─ cfsm/        CF-Server-Monitor 适配层（API / WS / 路由 / Turnstile）
 ├─ platform/    平台开关（__CFSM__ 宏）与跨平台接口
 ├─ components/  共享 UI（卡片 / 详情 / 图表）
-└─ lib/         纯函数与单测（格式化、时间范围、备注…）
+└─ lib/         纯函数与单测（格式化、时间范围…）
 tools/
 └─ verify_cfsm.mjs  端到端验收（自带 CFSM 桩 + CDP）
 ```
