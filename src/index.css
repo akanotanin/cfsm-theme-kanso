@@ -247,22 +247,24 @@
 .theme-credit a {
   display: inline-flex;
   align-items: baseline;
+  gap: 0.42em;
   color: inherit;
   text-decoration: none;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
   text-transform: uppercase;
   white-space: nowrap;
   transition: color 0.15s ease;
 }
 .theme-credit a:hover { color: var(--foreground); }
+.theme-credit a:hover .credit-slash { opacity: 0.7; }
 .theme-credit a:focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; border-radius: 2px; }
-/* 页脚署名 (KENSO/CFSM)：品牌 600 + 淡斜杠 + 平台 400，斜杠不占字距 ——
-   「KENSO」与「CFSM」各自带 0.22em 字距，斜杠自己 letter-spacing: 0：
-   于是 O→/ 的间距 = 字距 + 侧边空隙、/→C 只剩侧边空隙，读起来是贴在一起的 KENSO/CFSM。 */
-.credit-brand { font-weight: 600; letter-spacing: 0.22em; }
-.credit-slash { font-weight: 300; opacity: 0.35; letter-spacing: 0; }
-.credit-kind { font-weight: 400; letter-spacing: 0.22em; margin-right: -0.22em; }
+/* 页脚署名（KENSO / CFSM）：照 jikasei CFSM 的三段锁合 —— 品牌 500 / 淡斜杠 300 / 平台 400，
+   三个 span 靠 flex gap 0.42em 分隔，斜杠自带 letter-spacing: 0 不占字距。 */
+.credit-brand { font-weight: 500; letter-spacing: 0.14em; }
+.credit-slash { font-weight: 300; opacity: 0.4; letter-spacing: 0; transition: opacity 0.15s ease; }
+/* 末尾字距会在最后一个字母后多出约 2px，用负 margin 抵消 —— 视觉右沿贴齐卡片网格右沿。 */
+.credit-kind { font-weight: 400; letter-spacing: 0.18em; margin-right: -0.18em; }
 
 /* ---------------------------------------------------------------- 离线 / 等待上报 / 未接入
 
