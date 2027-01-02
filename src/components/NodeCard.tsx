@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card"
 import { Meter } from "@/components/Meter"
 import type { Node } from "@/lib/api"
 import { CYCLE_SHORT, FOREVER, baseOf, bytes, daysUntil, money, osName, pair, percent, rate, uptime } from "@/lib/format"
-import { flagSrc } from "@/platform"
+import { detailUrl, flagSrc } from "@/platform"
 import { flagWidth } from "@/lib/flags"
 import { remarkChips, type RemarkChip } from "@/lib/notes"
 
@@ -452,11 +452,11 @@ export function NodeCard({ node, onOpen, onWarm }: {
           {/* 链接只包住名字；`after` 把命中区上下各撑 3px（20 → 26px，过 WCAG 2.2 的 24px），
               只罩住名字这一段，不挡旗子 / 徽章 / 读数格的 title。 */}
           <a
-            href={`/node/${node.id}`}
+            href={detailUrl(node.id)}
             aria-label={label}
             className="relative block min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-foreground after:absolute after:inset-x-0 after:-inset-y-[3px] after:content-['']"
             onClick={(e) => {
-              // 修饰键 / 中键交还给浏览器（新标签页能直接打开 /node/:id）。
+              // 修饰键 / 中键交还给浏览器（新标签页能直接打开这条详情地址：CFSM 是 #/server/<uuid>）。
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
               e.preventDefault()
               onOpen()

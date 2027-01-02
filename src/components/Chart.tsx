@@ -16,7 +16,7 @@ import { autoRange, clockFor, innerTicks, nearestIndexByTime, quarters, timeTick
  *   · 悬停时画一条竖线 + 那枚自绘 tooltip（`ChartTooltip`，本来就跟 recharts 解耦，
  *     只是 props 恰好同形）。
  *
- * 尺寸跟着父容器走（`ResizeObserver`）：资源图挂在 `Panel` 的 `h-40` 里，
+ * 尺寸跟着父容器走（`ResizeObserver`）：资源图挂在 `Panel` 的 `h-32` 里，
  * 延迟图挂在 `flex-1` 里，两条路都得撑满。
  */
 export type ChartSeries = {

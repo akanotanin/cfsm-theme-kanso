@@ -8,14 +8,16 @@
 //      卡片（数据来自 mapServer 换算：MB→字节、¥→CNY、monthly 周期）/ 表旗走 /flags/<小写>.svg /
 //      页脚 Powered by；batchUpdate 合并进界面、断线重连重发 subscribe 且不补 REST；
 //      没有任何 /api/me、/api/nodes/*、/api/history/all 请求。
-//   ② 列表 → 详情：hash 路由 #/server/<uuid>；WS 切到 subscribe=<uuid>；/api/history/all 只在该页请求；
-//      详情信息格是「本月流量」；图表画出；延迟页签写回 ?tab=latency、刻度正常、只在超时点断线。
+//   ② 列表 → 详情：地址仍是 hash 路由 #/server/<uuid>，但详情是盖在列表上的悬浮层（role=dialog、
+//      列表 inert、滚轮可滚、桌面居中且不超最大宽）；WS 切到 subscribe=<uuid>；/api/history/all 只在该页请求；
+//      详情信息格是「本月流量」；图表画出；延迟页签写回 ?tab=latency、刻度正常、只在超时点断线；
+//      关闭键回到 #/（从列表点进来的走 history.back，不堆历史记录）。
 //   ③ 深链直开详情：不请求 /api/servers；只请求 /api/server?id= 一次；WS 订阅单台。
 //   ④ 站长（登录）没有任何「主题设置」入口（本主题零设置）。
 //   ⑤ 私有站未登录：跳 /admin#/admin；登录后可看 7 天。
 //   ⑥ 跟随站点外观 preferred_theme=dark。
 //   ⑧ Turnstile 流程（验证前零数据请求 → 验证 → 凭证落盘 → 刷新免验证）。
-//   ⑨ 手机 390 视口：无横向溢出。
+//   ⑨ 手机 390 视口：无横向溢出；详情为贴底抽屉（整宽、只圆上边、最高 92svh）。
 import { createServer } from "node:http"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs"
@@ -481,7 +483,6 @@ async function startBrowser() {
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-gpu",
-      "--hide-scrollbars",
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
@@ -617,6 +618,8 @@ async function main() {
     assert("① 页脚署名 KENSO / CFSM", /KENSO\s*\/\s*CFSM/i.test(credit), credit)
     const creditAlign = await b.evalJS(`(() => { const a=document.querySelector('.theme-credit a')?.getBoundingClientRect(); const p=document.querySelector('.powered-by a')?.getBoundingClientRect(); return a && p ? { ar: Math.round(a.right*10)/10, pr: Math.round(p.right*10)/10, diff: Math.round(Math.abs(a.right-p.right)*10)/10 } : null })()`)
     assert("① 页脚署名与 Powered by 两行右对齐（右沿差 ≤1.5px）", Boolean(creditAlign) && creditAlign.diff <= 1.5, JSON.stringify(creditAlign))
+    const cardHref = await b.evalJS(`document.querySelector('[data-node-card] h2 a')?.getAttribute('href') || ''`)
+    assert("① 卡片标题链接走 hash 详情地址 #/server/<uuid>", /^#\/server\/11111111-1111-4111-8111-111111111111$/.test(cardHref), cardHref)
     const flagInfo = await b.evalJS(`(() => { const img = document.querySelector('[data-node-card] img[alt="JP"]'); return img ? { src: img.getAttribute('src'), nw: img.naturalWidth } : null })()`)
     assert("① 旗帜走 /flags/jp.svg（小写）且加载成功", Boolean(flagInfo) && /\/flags\/jp\.svg$/.test(flagInfo.src) && flagInfo.nw > 0, JSON.stringify(flagInfo))
     const ext = log.requests.filter((r) => !r.pathname.startsWith("/api/"))
@@ -669,8 +672,37 @@ async function main() {
     const opened = await b.waitFor(`location.hash.startsWith('#/server/')`, 3000)
     assert("② 点卡片后地址变 hash 路由 #/server/<uuid>", opened, String(await b.evalJS(`location.hash`)))
     assert("② 地址里是真实 uuid", /#\/server\/11111111-1111-4111-8111-111111111111/.test(String(await b.evalJS(`location.hash`))))
-    const detailReady = await b.waitFor(`document.querySelector('[data-chart]') !== null`, 8000)
-    assert("② 详情页图表画出来", detailReady)
+    assert("② 从列表点开写入 detailFromList 历史状态（关闭时可 history.back）",
+      (await b.evalJS(`history.state && history.state.detailFromList === true`)) === true,
+      JSON.stringify(await b.evalJS(`history.state`)))
+    const detailReady = await b.waitFor(`document.querySelector('[data-detail-dialog] [data-chart]') !== null`, 8000)
+    assert("② 详情悬浮层（role=dialog）打开且图表画出来", detailReady)
+    const overlayState = await b.evalJS(`(() => {
+      const ov = document.querySelector('[data-detail-overlay]')
+      const dl = document.querySelector('[data-detail-dialog]')
+      const sc = document.querySelector('[data-detail-scroll]')
+      if (!ov || !dl || !sc) return null
+      const r = dl.getBoundingClientRect()
+      const listBlock = document.querySelector('main > div')
+      return {
+        role: dl.getAttribute('role'),
+        modal: dl.getAttribute('aria-modal'),
+        overlayFixed: getComputedStyle(ov).position,
+        inert: Boolean(listBlock?.inert) && Boolean(document.querySelector('header')?.inert),
+        htmlOpen: document.documentElement.classList.contains('detail-open'),
+        scrollerInert: sc.getAttribute('aria-label'),
+        sbw: sc.offsetWidth - sc.clientWidth,
+        sbwCss: getComputedStyle(sc).scrollbarWidth,
+        w: Math.round(r.width), top: Math.round(r.top), left: Math.round(r.left),
+        iw: innerWidth, ih: innerHeight,
+        centerOff: Math.round(Math.abs((r.left + r.right) / 2 - innerWidth / 2)),
+        maxW: Math.round(parseFloat(getComputedStyle(dl).maxWidth) || 0),
+      }
+    })()`)
+    assert("② 悬浮层铺满视口、遮罩 fixed、列表与页头 inert", overlayState?.role === "dialog" && overlayState?.modal === "true" && overlayState?.overlayFixed === "fixed" && overlayState?.inert && overlayState?.htmlOpen, JSON.stringify(overlayState))
+    assert("② 面板桌面居中、宽不超 960、顶边不贴视口", Boolean(overlayState) && overlayState.centerOff <= 2 && overlayState.w <= 960 && overlayState.top >= 12 && overlayState.top + 40 <= overlayState.ih, JSON.stringify(overlayState))
+    assert("② 详情滚动区隐藏滚动条（scrollbar-width:none，无占宽）", overlayState?.sbw === 0 && overlayState?.sbwCss === "none", `sbw=${overlayState?.sbw} css=${overlayState?.sbwCss}`)
+    assert("② 滚动区带 aria-label 且可被聚焦滚动", overlayState?.scrollerInert === "详情内容")
     const detailText = await b.evalJS(`document.body.innerText`)
     assert("② 详情信息格是「本月流量」（无「今日流量」）", /本月流量/.test(detailText) && !/今日流量/.test(detailText))
     const infoLabels = await b.evalJS(`[...document.querySelectorAll('dt')].map(d=>d.textContent.trim())`)
@@ -683,6 +715,30 @@ async function main() {
     assert("② 详情页请求 /api/history/all 且只查 6h（默认档）", log.requests.some((r) => r.pathname === "/api/history/all" && r.search.includes(`id=${ID_A}`) && r.search.includes("hours=6")))
     assert("② 进详情不重新请求 /api/servers", countPath("/api/servers") === 1, `实际 ${countPath("/api/servers")}`)
     await shot(b, "cfsm-detail.png")
+
+    // 滚轮滚动：把视口压矮到内容必须滚（1440×640），滚轮事件落在滚动区上应真的改变 scrollTop。
+    await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 640, deviceScaleFactor: Number(process.env.CFSM_DPR || 1), mobile: false })
+    await sleep(300)
+    await b.evalJS(`(() => { const sc = document.querySelector('[data-detail-scroll]'); sc.scrollTop = 0; return true })()`)
+    const scrollInfo = await b.evalJS(`(() => { const sc = document.querySelector('[data-detail-scroll]'); const r = sc.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + Math.min(r.height / 2, 240), sh: sc.scrollHeight, ch: sc.clientHeight } })()`)
+    await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: Math.round(scrollInfo.cx), y: Math.round(scrollInfo.cy), deltaX: 0, deltaY: 320 })
+    await sleep(350)
+    const wheelTop = await b.evalJS(`Math.round(document.querySelector('[data-detail-scroll]').scrollTop)`)
+    assert("② 滚轮能滚动悬浮层（内容可滚且 scrollTop 变化）", scrollInfo.sh > scrollInfo.ch && wheelTop > 0, `scrollTop=${wheelTop} ${scrollInfo.sh}/${scrollInfo.ch}`)
+    await b.evalJS(`(() => { const sc = document.querySelector('[data-detail-scroll]'); sc.scrollTop = 0; return true })()`)
+    await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: Number(process.env.CFSM_DPR || 1), mobile: false })
+    await sleep(250)
+
+    // 上一台 / 下一台：按列表次序翻，replace 换 id（不堆历史）
+    const histBeforeStep = await b.evalJS(`history.length`)
+    await b.evalJS(`document.querySelector('[data-detail-dialog] [aria-label="下一个节点"]')?.click(); true`)
+    const steppedNext = await b.waitFor(`location.hash.startsWith('#/server/${ID_B}') && document.querySelector('[data-detail-dialog] h2')?.textContent.includes('大阪二')`, 6000)
+    assert("② 下一个节点翻到列表第二台（replace 换 hash，不堆历史）",
+      Boolean(steppedNext) && (await b.evalJS(`history.length`)) === histBeforeStep,
+      `${String(await b.evalJS(`location.hash`))} hist=${histBeforeStep}→${await b.evalJS(`history.length`)}`)
+    await b.evalJS(`document.querySelector('[data-detail-dialog] [aria-label="上一个节点"]')?.click(); true`)
+    const steppedBack = await b.waitFor(`location.hash.startsWith('#/server/${ID_A}') && document.querySelector('[data-detail-dialog] h2')?.textContent.includes('东京一')`, 6000)
+    assert("② 上一个节点翻回第一台", Boolean(steppedBack), String(await b.evalJS(`location.hash`)))
 
     // 切到延迟页签：地址写回 tab=latency，并再取一次历史（ping 半）
     const beforeLatency = countPath("/api/history/all")
@@ -698,10 +754,14 @@ async function main() {
     const lineSegments = await b.evalJS(`(() => [...document.querySelectorAll('[data-chart] svg path[fill="none"]')].map((p) => (p.getAttribute('d') || '').split('M').length - 1))()`)
     assert("② 延迟大图只在真正超时点断线（ping=null → 2 段），部分丢包线路不断线", lineSegments.length >= 5 && lineSegments.filter((n) => n === 1).length === 3 && lineSegments.includes(2), JSON.stringify(lineSegments))
 
-    // 回列表
-    await b.evalJS(`document.querySelector('header button')?.click(); true`)
-    const backList = await b.waitFor(`location.hash === '#/' || location.hash === ''`, 3000)
-    assert("② 点站名回列表（hash 回 #/）", backList, String(await b.evalJS(`location.hash`)))
+
+    // 关闭：点悬浮层右上角关闭键（列表点进来的走 history.back，不额外留一条死记录）
+    const histBeforeClose = await b.evalJS(`history.length`)
+    await b.evalJS(`document.querySelector('[data-detail-dialog] [aria-label="关闭详情"]')?.click(); true`)
+    const backList = await b.waitFor(`(location.hash === '#/' || location.hash === '') && !document.querySelector('[data-detail-overlay]')`, 3000)
+    assert("② 点关闭键回到列表（悬浮层摘掉、hash 回 #/）", backList, String(await b.evalJS(`location.hash`)))
+    assert("② 关闭后列表不再 inert、detail-open 摘掉", (await b.evalJS(`!document.querySelector('header')?.inert && !document.documentElement.classList.contains('detail-open')`)) === true)
+    assert("② 关闭不再多塞一条历史记录（从列表进来的用 history.back）", (await b.evalJS(`history.length`)) === histBeforeClose, `${histBeforeClose}→${await b.evalJS('history.length')}`)
     const wsBack = log.wsConnections[log.wsConnections.length - 1]
     assert("② 回列表后 WS 重新 subscribe=all", wsBack?.subscribe === "all", JSON.stringify(wsBack))
 
@@ -715,8 +775,8 @@ async function main() {
     assert("③ 只请求 /api/server?id=<uuid>", countPath("/api/server") === 1 && log.requests.some((r) => r.pathname === "/api/server" && r.search.includes(ID_A)), JSON.stringify(log.requests.map((r) => r.pathname + r.search)))
     assert("③ 深链 WS 订阅单台 subscribe=<uuid>", log.wsConnections.some((w) => w.subscribe === ID_A), JSON.stringify(log.wsConnections))
     assert("③ 深链详情显示节点名 东京一", /东京一/.test(String(await b.evalJS(`document.body.innerText`))))
-    await b.evalJS(`document.querySelector('header button')?.click(); true`)
-    const listAfterDeep = await b.waitFor(`${CARDS} >= 2`, 6000)
+    await b.evalJS(`document.querySelector('[data-detail-dialog] [aria-label="关闭详情"]')?.click(); true`)
+    const listAfterDeep = await b.waitFor(`${CARDS} >= 2 && !document.querySelector('[data-detail-overlay]')`, 6000)
     assert("③ 深链返回列表后才拉 /api/servers（1 次）", listAfterDeep && countPath("/api/servers") === 1, `servers=${countPath("/api/servers")}`)
     await sleep(700)
     assert("③ 回列表后 WS 订阅 all", log.wsConnections[log.wsConnections.length - 1]?.subscribe === "all")
@@ -820,10 +880,26 @@ async function main() {
     assert("⑨ 手机视口渲染出卡片且无横向溢出", mobReady && mob.sw <= mob.iw + 1, JSON.stringify(mob))
     await shot(b, "cfsm-mobile.png")
     await b.evalJS(`document.querySelector('[data-node-card]').click(); true`)
-    const mobDetail = await b.waitFor(`document.querySelector('[data-chart]') !== null`, 8000)
+    const mobDetail = await b.waitFor(`document.querySelector('[data-detail-dialog] [data-chart]') !== null`, 8000)
     await sleep(400)
-    const mobD = await b.evalJS(`({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`)
-    assert("⑨ 手机上详情页图表渲染且无横向溢出", mobDetail && mobD.sw <= mobD.iw + 1, JSON.stringify(mobD))
+    const mobD = await b.evalJS(`(() => {
+      const dl = document.querySelector('[data-detail-dialog]')
+      const sc = document.querySelector('[data-detail-scroll]')
+      const r = dl.getBoundingClientRect()
+      const st = getComputedStyle(dl)
+      return {
+        sw: document.documentElement.scrollWidth, iw: innerWidth, ih: innerHeight,
+        left: Math.round(r.left), right: Math.round(r.right), bottom: Math.round(r.bottom),
+        h: Math.round(r.height), topR: st.borderTopLeftRadius, botR: st.borderBottomLeftRadius,
+        sbw: sc.offsetWidth - sc.clientWidth, sbwCss: getComputedStyle(sc).scrollbarWidth,
+      }
+    })()`)
+    assert("⑨ 手机上详情悬浮层图表渲染且无横向溢出", mobDetail && mobD.sw <= mobD.iw + 1, JSON.stringify(mobD))
+    assert("⑨ 手机详情是贴底抽屉（整宽、贴底、只圆上边、最高 92svh）",
+      Math.abs(mobD.left) <= 1 && Math.abs(mobD.right - mobD.iw) <= 1 && Math.abs(mobD.bottom - mobD.ih) <= 1 &&
+      mobD.topR === "20px" && mobD.botR === "0px" && mobD.h <= Math.round(mobD.ih * 0.92) + 1,
+      JSON.stringify(mobD))
+    assert("⑨ 手机滚动区同样隐藏滚动条", mobD.sbw === 0 && mobD.sbwCss === "none", `sbw=${mobD.sbw} css=${mobD.sbwCss}`)
     await shot(b, "cfsm-detail-mobile.png")
     await b.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: Number(process.env.CFSM_DPR || 1), mobile: false })
   } finally {

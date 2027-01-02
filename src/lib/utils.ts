@@ -10,3 +10,10 @@ import { twMerge } from "tailwind-merge"
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
+
+/**
+ * 悬浮层标题栏右上角圆键的同一副样式（详情 / 缺失节点 / 读取失败 / 加载骨架都认它）：
+ * 透明底 + 细描边，悬停才浮出浅底。放在这里避免 App 与 NodeDetail 两处各写一份、改一漏一。
+ */
+export const DETAIL_HEAD_BUTTON =
+  "tap tap-8 rounded-full border-border/80 bg-transparent text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"

@@ -1,17 +1,18 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-
+import { useEffect, useMemo, useState } from "react"
+import { ChevronLeft, ChevronRight, X } from "lucide-react"
 
 import { TimeChart, type ChartSeries } from "@/components/Chart"
 import { PingTooltip } from "@/components/ChartTooltip"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Country, deployed, offlineSeconds } from "@/components/NodeCard"
-import { api, readRouteQuery, replaceRouteTab } from "@/platform"
 import type { Node } from "@/lib/api"
+import { api, readRouteQuery, replaceRouteTab } from "@/platform"
 import {
   axisBytes, axisTop, baseOf, bytes, despike, cpuName, osName, percent, rate, uptime,
 } from "@/lib/format"
 import { rangesFor } from "@/lib/ranges"
+import { DETAIL_HEAD_BUTTON } from "@/lib/utils"
 
 type Point = {
   ts: number
@@ -96,20 +97,20 @@ const TABS = [
 /**
  * 一块面板：小标题在上、图表在下 —— 详情页里每一块都用它。
  *
- * ★ 2026-10-15 起它是**一张白卡**（`rounded-2xl border bg-card` ＋ 柔光阴影），与列表页的卡片同一副壳。
- *   从前详情页是「整页平铺、块与块靠一条硬边线分隔」—— 那是旧身份（硬描边 = 格子、白卡 = 卡片）；
- *   而参考站的详情页也正是这套白卡（它的图表块就是白卡）。列表与详情从此共用同一种面。
- *   ★上了卡壳之后每块多 26px（上下 padding 12×2 + 描边 2），**骨架屏必须同源**：
- *   `App.tsx` 的 `DetailSkeleton` 按同样的壳摆，否则点开时「先塌再撑」（verify_detail_preload 会照出来）。
+ * ★ 2026-10-15 起它是**一张白卡**（`rounded-2xl border bg-card` ＋ 轻阴影），与列表页的卡片同一副壳。
+ *   2027-01-02 紧凑化：卡壳 `px-3.5 py-2`（上下 padding 8×2 + 描边 2 = 18px），标题行 mb-1.5。
+ *   **骨架屏必须同源**：`App.tsx` 的 `DetailSkeleton` 与下面 `ChartsSkeleton` 按同样的壳摆，
+ *   否则加载前后「先塌再撑」（verify_detail_preload 会照出来）。
  *
- * `fill`：图那一层改成「吃掉卡里剩下的高度」（网络延迟那一块：整卡被钉在一屏以内，图 `flex-1`），
- * 默认那档仍是写死的 `h-40`（Recharts 的 ResponsiveContainer 需要一个有尺寸的父亲，别让它自己去猜）。
+ * `fill`：图那一层改成「吃掉卡里剩下的高度」——网络延迟那一块外层固定 `h-80`（320px），
+ * 图 `flex-1 min-h-0`，图例最多两行（`max-h-16`，超出在卡内滚）。
+ * 默认那档仍是写死的 `h-32`（128px；Recharts 的 ResponsiveContainer 需要一个有尺寸的父亲，别让它自己去猜）。
  */
 function Panel({ title, meta, children, fill = false }: { title: string; meta?: React.ReactNode; children: React.ReactNode; fill?: boolean }) {
   return (
     <section
       className={
-        "rounded-2xl border bg-card px-4 py-3 text-card-foreground shadow-lg shadow-border/60 dark:shadow-none" +
+        "rounded-2xl border bg-card px-3.5 py-2 text-card-foreground shadow-sm shadow-border/50 dark:shadow-none" +
         // `h-full` 不能少：外层那层钉的是像素高度，卡不吃满它，里面的 `flex-1` 就没有可分配的高度
         // ——Recharts 量到 0 会干脆不画（2026-10-15 踩过：延迟图整个不出现，护栏三连红）。
         (fill ? " flex h-full min-h-0 flex-col" : "")
@@ -119,14 +120,38 @@ function Panel({ title, meta, children, fill = false }: { title: string; meta?: 
           详情页 h2 → h4 都是跳级（2026-10-20 审出，axe 的 heading-order）。
           卡头右侧的 `meta` 是这一格的**当前读数**（2026-12-31）：与标题同一行、右对齐，
           数值用 tabular-nums，颜色小圆点跟图里那条线同色 —— 一眼能对上线与数。 */}
-      <div className="mb-2 flex min-h-5 shrink-0 items-center justify-between gap-3">
-        <h3 className="truncate text-xs font-medium leading-5 text-muted-foreground">{title}</h3>
-        {meta ? <div className="flex shrink-0 items-center gap-3">{meta}</div> : null}
+      <div className="mb-1.5 flex min-h-5 shrink-0 items-center justify-between gap-3">
+        <h3 className="min-w-0 flex-1 truncate text-xs font-medium leading-5 text-muted-foreground">{title}</h3>
+        {meta ? <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-0.5">{meta}</div> : null}
       </div>
-      <div className={fill ? "min-h-0 w-full flex-1 text-muted-foreground" : "h-40 w-full text-muted-foreground"}>
+      <div className={fill ? "min-h-0 w-full flex-1 text-muted-foreground" : "h-32 w-full text-muted-foreground"}>
         {children}
       </div>
     </section>
+  )
+}
+
+/** 历史数据还在路上时的占位：按当前页签的真实版式摆，加载完高度不跳（资源六张 / 延迟 320 卡）。 */
+function ChartsSkeleton({ tab }: { tab: (typeof TABS)[number]["key"] }) {
+  if (tab === "latency") {
+    return (
+      <div className="h-80">
+        <div className="flex h-full min-h-0 flex-col rounded-2xl border bg-card px-3.5 py-2 shadow-sm shadow-border/50 dark:shadow-none">
+          <Skeleton className="mb-1.5 h-5 w-16 shrink-0" />
+          <Skeleton className="min-h-0 w-full flex-1" />
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="grid gap-3.5 lg:grid-cols-2">
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <div key={i} className="rounded-2xl border bg-card px-3.5 py-2 shadow-sm shadow-border/50 dark:shadow-none">
+          <Skeleton className="mb-1.5 h-5 w-16" />
+          <Skeleton className="h-32 w-full" />
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -136,7 +161,7 @@ function Reading({ color, label, value }: { color: string; label?: string; value
     <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
       <span aria-hidden="true" className="inline-block size-1.5 shrink-0 self-center rounded-full" style={{ background: color }} />
       {label ? <span className="text-[11px] text-muted-foreground">{label}</span> : null}
-      <span className="text-[13px] font-semibold tabular-nums tracking-tight text-foreground">{value}</span>
+      <span className="text-xs font-semibold tabular-nums tracking-tight text-foreground">{value}</span>
     </span>
   )
 }
@@ -149,9 +174,9 @@ function Reading({ color, label, value }: { color: string; label?: string; value
  */
 function EmptyPanel({ children, tone = "muted" }: { children: React.ReactNode; tone?: "muted" | "error" }) {
   return (
-    <div className="rounded-2xl border bg-card px-4 py-3 text-card-foreground shadow-lg shadow-border/60 dark:shadow-none">
+    <div className="rounded-2xl border bg-card px-3.5 py-2 text-card-foreground shadow-sm shadow-border/50 dark:shadow-none">
       <p
-        className={`py-8 text-center text-sm ${tone === "error" ? "text-destructive" : "text-muted-foreground"}`}
+        className={`py-6 text-center text-sm ${tone === "error" ? "text-destructive" : "text-muted-foreground"}`}
         role={tone === "error" ? "alert" : undefined}
       >
         {children}
@@ -164,20 +189,21 @@ function Tab({ active, onClick, children }: { active: boolean; onClick: () => vo
   return (
     <button
       onClick={onClick}
-      // 选中态原来只有视觉（白胶囊）：读屏听不出哪一档／哪个页签是当前选中的（2026-10-18 审出）。
       aria-pressed={active}
       className={`tap tap-y-6 rounded-full px-2.5 py-1 text-xs transition-colors ${
         // 选中态＝**白胶囊 + 轻阴影 + 加粗深字**（参考站的页签就是这样），不靠填深色或描边 ——
         // 深色实心块在暖白底上是一块黑补丁，是旧身份里最重的那个东西（2026-10-15 换掉）。
         active
-          ? "bg-card font-medium text-foreground shadow-sm ring-1 ring-border"
-          : "text-muted-foreground hover:bg-muted"
+          ? "bg-card font-medium text-foreground shadow-sm ring-1 ring-border/80"
+          : "text-muted-foreground hover:bg-muted/70"
       }`}
     >
       {children}
     </button>
   )
 }
+
+
 
 /**
  * How many samples of a probe's own series make up seven minutes of neighbours.
@@ -234,10 +260,14 @@ function Fact({ label, value, title }: { label: string; value?: string | number 
   )
 }
 
-export function NodeDetail({ node, historyDays }: {
+export function NodeDetail({ node, historyDays, onClose, onStep, canStep = false }: {
   node: Node
   /** hub 的历史保留天数（`/api/me` 的 `history_days`）；老 hub 不给，按 7 天算（见 @/lib/ranges）。 */
   historyDays?: number
+  /** 悬浮层右上角那三枚键（关闭 / 上一个 / 下一个）。不传就只画标题（组件单独用时）。 */
+  onClose?: () => void
+  onStep?: (delta: number) => void
+  canStep?: boolean
 }) {
   // 页签听地址栏的：`?tab=latency` 时直接落在「网络延迟」；其余一概落「资源」，与从前一致。
   // 刷新同理：URL 里带着哪个页签，落哪个。
@@ -247,6 +277,8 @@ export function NodeDetail({ node, historyDays }: {
   /**
    * 切页签：顺手把 `?tab=` 同步进地址栏（replace，不往历史里塞条目）——
    * 刷一下还落在同一个页签，分享出去的链接也指得准。
+   * CFSM 的 hash 路由走 `replaceRouteTab`（写到 `#/server/<uuid>?tab=latency` 上）；
+   * 两者都必须原样带回 history.state（App 写的 `{ detailFromList: true }`）。
    */
   const chooseTab = (key: (typeof TABS)[number]["key"]) => {
     setTab(key)
@@ -261,8 +293,18 @@ export function NodeDetail({ node, historyDays }: {
   const hours = ranges[tab]
   const [smooth, setSmooth] = useState(false)
   // Probes switched off. Hiding a slow one is what makes the fast ones readable,
-  // as the axis rescales to what remains.
-  const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
+  // as the axis rescales to what remains. 存的是「属于哪台」的列表：翻到另一台时旧列表自动作废，
+  // 不靠 effect 里 setState（那会多一轮渲染，oxlint 也会告警）。
+  const [hiddenByNode, setHiddenByNode] = useState<{ id: number; list: number[] }>(() => ({ id: node.id, list: [] }))
+  const hiddenProbes = useMemo(
+    () => (hiddenByNode.id === node.id ? hiddenByNode.list : []),
+    [hiddenByNode, node.id],
+  )
+  const toggleProbe = (probeId: number, hide: boolean) =>
+    setHiddenByNode((prev) => {
+      const base = prev.id === node.id ? prev.list : []
+      return { id: node.id, list: hide ? [...base, probeId] : base.filter((id) => id !== probeId) }
+    })
   const [data, setData] = useState<{ metrics: Point[]; ping: PingPoint[]; probes: Probes; loss?: Loss } | null>(null)
   // Retained rather than folded into an empty result: a refused request and an
   // empty window are different answers, and the hub has reason to refuse this one
@@ -270,22 +312,6 @@ export function NodeDetail({ node, historyDays }: {
   // the connection the agents report through. Rendered as an empty window, a 503
   // would misdirect the reader.
   const [failed, setFailed] = useState("")
-    // Where the chart begins on screen, so its height can occupy the remainder.
-  const [chartTop, setChartTop] = useState(0)
-  // 延迟图那块容器：量它的文档偏移，换算成一屏剩给图表的高度（见下面 `.h-full min-h-72` 那层）。
-  const chartBox = useRef<HTMLDivElement | null>(null)
-  // 故意不写依赖数组：每次提交都要重量（上面那排信息格会随实时读数多出/少掉几格，位置跟着变）。
-  // setChartTop 走函数式更新，值没变时 React 直接 bail out，不会形成更新链（这个盒子自己的 top
-  // 不依赖它自己的高度），所以这里不需要「稳定依赖」。
-  // oxlint-disable-next-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => {
-    const el = chartBox.current
-    if (!el) return
-    // `+ scrollY`：getBoundingClientRect 是视口坐标，这里要的是文档坐标，否则页面一滚动、
-    // 实时读数每两秒一帧，高度就会跟着滚动距离重算。函数式更新让「值没变」直接 bail out。
-    const top = Math.round(el.getBoundingClientRect().top + scrollY)
-    setChartTop((prev) => (prev === top ? prev : top))
-  })
   // ★「重试」（2026-10-18）：失败后点一下就是一次真重发 —— 计数进 effect 依赖。换页签也能
   //   重发，但那是碰巧；而 503 是 hub 并发上限的**预期**失败（见下面 fetch 的注释），得有一枚
   //   明说的按钮。
@@ -499,14 +525,56 @@ export function NodeDetail({ node, historyDays }: {
   }
 
   return (
-    <div className="space-y-4">
-      {/* 旗子在前、名字在后，与卡片上的次序一致。状态徽章与 agent 版本不在这行：
-          在线时长已经并进下面的信息项，agent 版本对访客没有意义。
-          ★名字后那枚「复制机器名」2026-10-15 按站长要求去掉（连同剪贴板那段逻辑一起）：
-            详情页标题行只留旗子与名字。 */}
-      <div className="flex items-center gap-2">
-        <Country node={node} />
-        <h2 className="truncate text-xl font-semibold tracking-tight">{node.name}</h2>
+    <div className="space-y-4" data-detail-content="">
+      {/* 悬浮层标题栏：旗子 + 名字在左，右上角「上一个 / 下一个 / 关闭」三枚圆键。整条 sticky 钉在滚动容器顶端，滚到图表深处也还能关。
+          名字后那枚「复制机器名」2026-10-15 按站长要求去掉（连同剪贴板那段逻辑一起）：标题行只留旗子与名字。 */}
+      <div className="detail-head">
+        <div className="flex min-w-0 items-center gap-2">
+          <Country node={node} />
+          <h2 id="detail-title" className="truncate text-lg font-semibold tracking-tight">{node.name}</h2>
+        </div>
+        {(onStep || onClose) && (
+          <div className="flex shrink-0 items-center gap-3">
+            {onStep && (
+              <>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  className={DETAIL_HEAD_BUTTON}
+                  aria-label="上一个节点"
+                  title="上一个节点 (←)"
+                  disabled={!canStep}
+                  onClick={() => onStep(-1)}
+                >
+                  <ChevronLeft />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  className={DETAIL_HEAD_BUTTON}
+                  aria-label="下一个节点"
+                  title="下一个节点 (→)"
+                  disabled={!canStep}
+                  onClick={() => onStep(1)}
+                >
+                  <ChevronRight />
+                </Button>
+              </>
+            )}
+            {onClose && (
+              <Button
+                variant="outline"
+                size="icon-sm"
+                className={DETAIL_HEAD_BUTTON}
+                aria-label="关闭详情"
+                title="关闭 (Esc)"
+                onClick={onClose}
+              >
+                <X />
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* One flat row of facts: what is left after the traffic figures moved
@@ -520,7 +588,7 @@ export function NodeDetail({ node, historyDays }: {
             相较上一版：进程并回「架构」格（值里写「… · 75 进程」）、空出来的那一格放「负载」
             （卡片上撤掉的负载在这一页留个位置，值是 1 分钟均值、三条均值在悬停里）；标签只留「系统」「架构」（内核版本与虚拟化类型本来就在值里、
             用 · 分隔），「/」只留给真正并列的两项（内存 / 交换分区、TCP / UDP 连接）。 */}
-      <dl className="grid gap-x-6 gap-y-3 md:grid-cols-2 lg:grid-cols-3">
+      <dl className="grid gap-x-6 gap-y-3.5 md:grid-cols-2 lg:grid-cols-3">
         <Fact label="系统" value={[osName(node.os), node.kernel].filter(Boolean).join(" · ")} />
         <Fact
           label="架构"
@@ -550,8 +618,7 @@ export function NodeDetail({ node, historyDays }: {
             ——「没有这个值」本来就不该占格子。 */}
         {/* 连接数只在这一帧真的带着两个数时出现（老 hub / 形状漂移都是 null）。 */}
         <Fact label="TCP / UDP 连接" value={m && m.tcp !== null && m.udp !== null ? `${m.tcp} / ${m.udp}` : null} />
-        {/* 今日流量 / 本月流量：CFSM 没有今日流量字段，那边展示「本月流量」（month_rx / month_tx
-            来自 /api/servers 的 net_*_monthly）。同样按商家进制写（hub 1.6.0 的 traffic_base）。 */}
+        {/* CFSM 没有「今日流量」：整格换成「本月流量」；Monitor 版仍是今日流量（按商家进制写）。 */}
         {__CFSM__ ? (
           <Fact
             label="本月流量"
@@ -565,7 +632,7 @@ export function NodeDetail({ node, historyDays }: {
         <Fact label="在线时间" value={onlineFor(node)} />
       </dl>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/70 pt-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/70 pt-3.5">
         <div className="flex gap-1">
           {TABS.map((t) => (
             <Tab key={t.key} active={tab === t.key} onClick={() => chooseTab(t.key)}>
@@ -605,9 +672,7 @@ export function NodeDetail({ node, historyDays }: {
           React 卸载，整页空白。2026-10-09 在演示站实测到；metricRows 已经兜过底
           （`data?.metrics ?? []`），长度口径一致。回归哨兵见 tools/verify_detail_charts.mjs 的「三」。 */}
       {!data ? (
-        <div className="rounded-2xl border bg-card px-4 py-3 shadow-lg shadow-border/60 dark:shadow-none">
-          <Skeleton className="h-40 w-full" />
-        </div>
+        <ChartsSkeleton tab={tab} />
       ) : failed ? (
         <EmptyPanel tone="error">
           读取历史数据失败：{failed}
@@ -619,21 +684,10 @@ export function NodeDetail({ node, historyDays }: {
         pingSeries.length === 0 ? (
           <EmptyPanel>这段时间没有延迟数据</EmptyPanel>
         ) : (
-          // An explicit pixel height on the column, so the chart can be `flex-1`
-          // within it while the legend takes what it needs: four probes are one row
-          // of chips on a desktop and two on a phone, so any fixed reservation is
-          // wrong on one of them.
-          // 高度仍钉在**这一层**（`100svh - 顶 - 1rem`），白卡 `h-full` 填进来 —— 卡壳的 26px 在
-          // 这一层之内，所以「一屏放得下、不滚动」的性质与从前完全一样（verify_detail_charts 断它）。
-          <div
-            // 高度按这个盒子的**文档偏移**算（见下）。★量法从内联 ref 回调换成 useLayoutEffect
-            //   （2026-11-09）：内联 ref 每次渲染都是新身份，React 每帧都要 detach/attach 一遍；
-            //   而 setChartTop 用函数式更新，值没变就原地 bail out，不会多渲染一轮。
-            //   `+ scrollY` 仍不可省：getBoundingClientRect 是视口坐标，而这里要的是文档坐标，
-            //   不然页面一滚动、实时读数每两秒一帧，高度就会跟着滚动的距离重新算。
-            ref={chartBox}
-            style={chartTop ? { height: `calc(100svh - ${Math.round(chartTop)}px - 1rem)` } : undefined}
-            className="h-full min-h-72">
+          // 固定 320px（h-80）：原来这块按「浮层剩多少高就铺多高」长到半屏以上，
+          // 站长要求把它跟六张资源图一起缩小；现在图在卡里 `flex-1` 吃满剩下的高度，
+          // 有图例时图例自己挤一点（`min-h-0` 那层照旧必须留着）。
+          <div className="h-80">
             <Panel fill title="网络延迟">
             <div className="flex h-full min-h-0 flex-col gap-3">
             {/* `min-h-0` is what makes `flex-1` a real number rather than the
@@ -669,16 +723,14 @@ export function NodeDetail({ node, historyDays }: {
                 same SVG as the axis, so this is as close beneath as HTML
                 sits. */}
             {(pingSeries.length > 1 || pingSeries.some((s) => s.loss > 0)) && (
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <div className="flex max-h-16 shrink-0 flex-wrap items-center justify-center gap-1.5 overflow-y-auto">
               {pingSeries.map((s) => {
                 const shown = !hiddenProbes.includes(s.id)
                 return (
                   <button
                     key={s.id}
                     aria-pressed={shown}
-                    onClick={() =>
-                      setHiddenProbes((h) => (shown ? [...h, s.id] : h.filter((id) => id !== s.id)))
-                    }
+                    onClick={() => toggleProbe(s.id, shown)}
                     className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-opacity ${
                       shown ? "" : "opacity-40"
                     }`}
@@ -717,7 +769,7 @@ export function NodeDetail({ node, historyDays }: {
       ) : (
         // ★2026-10-30 与 rakugaki 1.20.0 同轮：资源区改成**每排两张、一共三排**（lg 起两列；
         //   窄屏仍是一列）。进程卡排在 CPU 之前。
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid gap-3.5 lg:grid-cols-2">
           {/* ★2026-10-16 站长定稿的次序：网络速率与 TCP / UDP 连接打头（在 CPU 之前），
               其后 进程 / CPU / 内存 / 硬盘（进程卡 2026-10-30 加、照站长要求排在 CPU 之前）。 */}
           {/* A rate has no total to be a fraction of, so this one climbs the

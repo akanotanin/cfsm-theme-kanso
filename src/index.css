@@ -357,6 +357,132 @@
 .tap-8::before { inset: -6px; }
 .tap-y-6::before { inset: -10px 0; }
 
+/* ---------------------------------------------------------------- 详情悬浮层
+   服务器详情从「另开一页」改成盖在列表上的一层（2027-01-02）：遮罩暗化 + 磨砂，中间一张
+   大面板，内容在面板里自己滚；窄屏（<640）贴底变成整宽抽屉（只圆上边，最高 92svh）。
+   形态是盖在列表上的节点弹窗（标题栏右上角 上一个 / 下一个 / 关闭）。
+   面板底色用 --background（页面那档暖石），里面的图表块仍是白卡 —— 与列表 / 详情一贯的面
+   保持一致，不在白卡里再套一层白底。
+   ★打开时把 scrollbar-gutter 也收回（auto）：平时 html 留 stable 是为了换页不抖，但
+   overflow:hidden 会把那条槽留成 15px 的空白（遮罩盖不到、面板居中偏 7px，实测）。底下
+   的列表在遮罩后面被压暗模糊，这一点横向重排看不出来；关掉即恢复。 */
+html.detail-open { overflow: hidden; scrollbar-gutter: auto; overscroll-behavior: none; }
+/* 手机 Safari 的 overflow:hidden 只锁 html 不够；body 一起锁并掐掉橡皮筋，遮罩上的手势不再带滚底下的列表。 */
+html.detail-open body { overflow: hidden; overscroll-behavior: none; }
+
+.detail-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  /* 遮罩空白处的手势不把底下的页面带出橡皮筋（手机 Safari 的 overflow:hidden 不够）。 */
+  overscroll-behavior: contain;
+  touch-action: manipulation;
+  background: rgba(28, 25, 23, 0.32);
+  backdrop-filter: blur(8px);
+  animation: detail-fade 0.18s ease-out;
+}
+.dark .detail-overlay { background: rgba(6, 5, 4, 0.62); }
+
+.detail-dialog {
+  /* 悬浮层最高能长到多高：桌面 = 视口 − 上下各 20px；窄屏在下面改 92svh。 */
+  --detail-max-height: calc(100svh - 2.5rem);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 100%);
+  max-height: var(--detail-max-height);
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  background: var(--background);
+  box-shadow: 0 36px 90px -28px rgb(28 25 23 / 0.42), 0 4px 16px -4px rgb(28 25 23 / 0.1), 0 0 0 1px rgb(28 25 23 / 0.03);
+  animation: detail-dialog-in 0.2s ease-out;
+}
+.dark .detail-dialog { box-shadow: 0 36px 90px -24px rgb(0 0 0 / 0.78), 0 0 0 1px rgb(255 255 255 / 0.04); }
+
+.detail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 1.75rem 1.25rem;
+  /* 滚动条藏起来（2027-01-02 站长要求）：滚轮照旧原生滚，鼠标按住上下拖由 DetailOverlay 接管
+     （触屏 / 笔仍是原生带惯性滚动）。别在这里写 cursor: grab —— 图表的默认箭头是护栏钉住的。 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.detail-scroll::-webkit-scrollbar { display: none; }
+.detail-scroll.is-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+/* 滚动容器自身可聚焦（tabIndex=0）：PageDown / 空格 / 方向键原生滚，不需要先 Tab 到按钮。 */
+.detail-scroll:focus-visible { outline: none; }
+
+/* 标题栏：sticky 钉在滚动容器顶端 —— 翻到最下面的图表也还看得见「关闭 / 上一个 / 下一个」。
+   左右负外边距把它撑满滚动区（抵掉 .detail-scroll 的内边距），半透明底 + 磨砂盖住滚上来的内容。
+   ★下外边距 1.25rem 必须自己写：未分层的这个规则里 margin 简写会把 Tailwind space-y-4 给标题栏的
+   margin-bottom 抹成 0（实测信息格首行顶着分隔线、间隔 0 —— 站长截图报「顶部的文字贴得太紧」）。 */
+.detail-head {
+  position: sticky;
+  top: 0;
+  /* 40：压过图表悬停 tooltip 的 z-30（2027-01-02 实测 tooltip 会穿到 sticky 标题栏上）。 */
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 -1.75rem 1.25rem;
+  padding: 1.05rem 1.75rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklab, var(--background) 90%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+@media (max-width: 639px) {
+  .detail-overlay {
+    align-items: flex-end;
+    padding: 2rem 0 0;
+  }
+  .detail-dialog {
+    --detail-max-height: 92svh;
+    width: 100%;
+    border-radius: 1.25rem 1.25rem 0 0;
+    border-bottom: 0;
+    animation-name: detail-sheet-in;
+  }
+  /* 抽屉顶上一枚小提手：告诉访客这是从底下拉起来的一层，不是整页。 */
+  .detail-dialog::before {
+    content: "";
+    position: absolute;
+    top: 0.45rem;
+    left: 50%;
+    z-index: 20;
+    width: 2.25rem;
+    height: 0.25rem;
+    margin-left: -1.125rem;
+    border-radius: 999px;
+    background: var(--border);
+  }
+  .detail-scroll { padding: 0 1rem calc(1.25rem + env(safe-area-inset-bottom)); }
+  .detail-head { margin: 0 -1rem 1rem; padding: 1.1rem 1rem 0.8rem; }
+}
+
+@keyframes detail-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes detail-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes detail-sheet-in {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: none; }
+}
+
 /* 系统设了「减少动态效果」时，骨架屏的 pulse 与流量条的宽度过渡都停下来。
    纯 CSS，跟随系统设置；前庭敏感用户不被动效打扰（2026-10-20 审出）。 */
 @media (prefers-reduced-motion: reduce) {

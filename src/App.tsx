@@ -1,11 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { Moon, Sun, Wrench } from "lucide-react"
+import { Moon, Sun, Wrench, X } from "lucide-react"
 
 import { NodeCard } from "@/components/NodeCard"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Node } from "@/lib/api"
 import { useLocalFarm } from "@/lib/farm-entry"
+import { DETAIL_HEAD_BUTTON } from "@/lib/utils"
 import {
   ADMIN_URL,
   api,
@@ -13,6 +14,7 @@ import {
   listUrl,
   onRouteChange,
   readRouteId,
+  readRouteQuery,
   REPO_URL,
   SITE_ICON_FALLBACK,
   SITE_KIND,
@@ -48,35 +50,293 @@ const loadDetail = () => import("@/components/NodeDetail").then((m) => ({ defaul
 const NodeDetail = lazy(loadDetail)
 
 /**
- * 详情页的骨架：按详情页真实的那几块摆（标题行 + 规格格 + 页签行 + 五张图），
+ * 详情悬浮层：服务器详情不再「另开一页」，而是盖在列表上的一层 —— 遮罩暗化 + 磨砂，
+ * 中间一张大卡（窄屏贴底抽屉），内容在卡里自己滚动。
+ * 标题栏右上角「上一个 / 下一个 / 关闭」、Esc 关闭、点遮罩关闭、内部滚动；列表滚到哪、关掉还在哪。
+ *
+ * 路由不变：地址栏照旧是 `/node/{id}`（useNodeRoute）——书签、刷新、分享链接都还落在这台机器上；
+ * 列表一直留在页面里（App 的渲染），关掉时底下的滚动位置原样还在。打开期间列表 / 顶栏 / 页脚
+ * 挂 `inert`，键盘与读屏都只走浮层这一棵。
+ *
+ * 关闭路径：右上角 ✕、Esc、点遮罩空白处。键盘 ← / → 翻上一台 / 下一台（在输入框里不抢）。
+ * 焦点：打开时落在滚动容器上（键盘可 PageDown / 空格 / 方向键直接滚），Tab 只在框内循环；
+ * 关闭后还给打开它的那张卡片（点卡片正文打开时 activeElement 是 body，按节点 id 找回卡片链接）。
+ */
+function DetailOverlay({ node, loading, historyDays, canStep, error, onRetry, onClose, onStep }: {
+  node: Node | null
+  /** 节点列表还没到（冷启动直接打开 /node/{id}）：先摆骨架，不急着说「节点不存在」。 */
+  loading: boolean
+  historyDays?: number
+  canStep: boolean
+  /** 节点列表请求失败时的消息（冷启动直链 /node/{id} 时列表和它的错误提示都在 inert 里，得在浮层里说）。 */
+  error?: string | null
+  onRetry?: () => void
+  onClose: () => void
+  onStep: (delta: number) => void
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const drag = useRef<{ id: number; y: number; top: number } | null>(null)
+  const shownId = useRef<number | null>(node?.id ?? null)
+  useEffect(() => {
+    shownId.current = node?.id ?? null
+  }, [node?.id])
+  // 监听器只挂一次；回调每次渲染都是新的，放 ref 里拿最新的（不然每 2 秒一帧数据就重挂一次）。
+  // 更新放在 effect 里而不在渲染期写 ref（渲染期写 ref 会触发 react/refs 告警）。
+  const handlers = useRef({ onClose, onStep })
+  useEffect(() => {
+    handlers.current = { onClose, onStep }
+  })
+
+  useEffect(() => {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // 焦点放在滚动容器上而不是 dialog：dialog 没有可滚动祖先，PageDown / 空格 / ↑↓ 滚不动（滚条又被藏了）。
+    scrollRef.current?.focus({ preventScroll: true })
+    return () => {
+      const prev = returnFocus.current
+      if (prev && prev !== document.body && prev !== document.documentElement && prev.isConnected) {
+        prev.focus({ preventScroll: true })
+        return
+      }
+      // 点卡片正文打开时 activeElement 是 body（卡片只有标题里的链接可聚焦）——按节点 id 找回那张卡片。
+      const id = shownId.current
+      if (id !== null) {
+        document.querySelector<HTMLElement>(`[data-node-card="${id}"] h2 a`)?.focus({ preventScroll: true })
+      }
+    }
+  }, [])
+
+  // 换一台机器：内容滚回顶部（页签本身保留不动，见 NodeDetail）。
+  const nodeId = node?.id
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+  }, [nodeId])
+
+  useEffect(() => {
+    const focusables = (dialog: HTMLElement) =>
+      [...dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )].filter((el) => el.tabIndex >= 0 && (el.offsetWidth > 0 || el.offsetHeight > 0))
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return
+      const { onClose: close, onStep: step } = handlers.current
+      if (e.key === "Escape") {
+        e.preventDefault()
+        close()
+        return
+      }
+      const target = e.target instanceof HTMLElement ? e.target : null
+      const editing = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+      if (!editing && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); return }
+        if (e.key === "ArrowRight") { e.preventDefault(); step(1); return }
+      }
+      if (e.key !== "Tab") return
+      const dialog = dialogRef.current
+      if (!dialog) return
+      const items = focusables(dialog)
+      if (items.length === 0) { e.preventDefault(); dialog.focus(); return }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      if (e.shiftKey) {
+        if (active === first || active === dialog || !dialog.contains(active)) {
+          e.preventDefault()
+          last.focus()
+        }
+      } else if (active === last || !dialog.contains(active)) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [])
+
+  // 滚动条藏起来之后怎么滚（2027-01-02 站长要求）：滚轮照旧是原生滚动；另加「鼠标按住上下拖」，
+  // 手感同手机上的滑。触屏 / 笔不接管（原生滚动带惯性）；只认鼠标左键，且避开控件与图表 ——
+  // 延迟图的左键上下拖是平移量程，不能抢。拖时锁选区；指针捕获让拖出面板也不断。
+  const stopDrag = (e?: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current
+    const sc = scrollRef.current
+    if (!d) return
+    drag.current = null
+    sc?.classList.remove("is-dragging")
+    if (sc && e && e.pointerId === d.id) {
+      try { sc.releasePointerCapture(d.id) } catch { /* 已经松开就算了 */ }
+    }
+  }
+  const onDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || e.button !== 0) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest('a, button, input, select, textarea, label, summary, [role="button"], [data-chart]')) return
+    const sc = scrollRef.current
+    if (!sc) return
+    drag.current = { id: e.pointerId, y: e.clientY, top: sc.scrollTop }
+    sc.classList.add("is-dragging")
+    // 别让浏览器把这次按住当「选文字 / 拖图片」；捕获指针，拖到面板外或滚过头也不断。
+    e.preventDefault()
+    try { sc.setPointerCapture(e.pointerId) } catch { /* 旧浏览器没有就算了 */ }
+  }
+  const onDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    // 指针捕获失败 / 丢失时松手可能收不到 pointerup；按键已松开就当场收摊，别让悬停继续滚。
+    if ((e.buttons & 1) === 0) {
+      stopDrag(e)
+      return
+    }
+    const d = drag.current
+    const sc = scrollRef.current
+    if (!d || !sc || e.pointerId !== d.id) return
+    sc.scrollTop = d.top - (e.clientY - d.y)
+    e.preventDefault()
+  }
+
+  return (
+    <div
+      className="detail-overlay"
+      data-detail-overlay=""
+      // 点遮罩空白处关闭（click：右键 / 中键不关，触屏也要抬手才算）；点在浮层里不关。
+      onClick={(e) => { if (e.button === 0 && e.target === e.currentTarget) onClose() }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={node ? "detail-title" : undefined}
+        // 标题还没出来（chunk 未到 / 列表未回的骨架）时 labelledby 的 IDREF 悬空，必须有兜底名。
+        aria-label={node?.name || "节点详情"}
+        tabIndex={-1}
+        className="detail-dialog outline-none"
+        data-detail-dialog=""
+      >
+        <div
+          ref={scrollRef}
+          className="detail-scroll"
+          data-detail-scroll=""
+          role="region"
+          aria-label="详情内容"
+          tabIndex={0}
+          onPointerDown={onDragStart}
+          onPointerMove={onDragMove}
+          onPointerUp={stopDrag}
+          onPointerCancel={stopDrag}
+          onLostPointerCapture={() => stopDrag()}
+        >
+          {loading ? (
+            error ? (
+              <DetailLoadError message={error} onClose={onClose} onRetry={onRetry} />
+            ) : (
+              <DetailSkeleton latency={readRouteQuery().get("tab") === "latency"} />
+            )
+          ) : node ? (
+            <Suspense fallback={<DetailSkeleton hasConnections={!!node.metrics} latency={readRouteQuery().get("tab") === "latency"} />}>
+              {/* 保留天数要一起给它（时间范围那排按钮按它生成）。 */}
+              <NodeDetail node={node} historyDays={historyDays} canStep={canStep} onClose={onClose} onStep={onStep} />
+            </Suspense>
+          ) : (
+            <MissingDetail onClose={onClose} />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** `/node/{id}` 指到一台不存在 / 未公开的机器：在同一个浮层里说清楚，给一条回列表的路。 */
+function MissingDetail({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="space-y-4" data-detail-content="">
+      <div className="detail-head">
+        <h2 className="truncate text-lg font-semibold tracking-tight">节点不存在或未公开</h2>
+        <div className="flex shrink-0 items-center gap-3">
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className={DETAIL_HEAD_BUTTON}
+            aria-label="关闭详情"
+            title="关闭 (Esc)"
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </div>
+      </div>
+      <p className="py-12 text-center text-sm text-muted-foreground">
+        这台机器可能已下线或被设为不公开。
+        <button className="underline underline-offset-4" onClick={onClose}>返回列表</button>
+      </p>
+    </div>
+  )
+}
+
+/** 冷启动直链打开 /node/{id} 时节点列表没取到：错误提示与重试必须在浮层里（列表那边整个 inert）。 */
+function DetailLoadError({ message, onClose, onRetry }: { message: string; onClose: () => void; onRetry?: () => void }) {
+  return (
+    <div className="space-y-4" data-detail-content="">
+      <div className="detail-head">
+        <h2 id="detail-title" className="truncate text-lg font-semibold tracking-tight">读取节点列表失败</h2>
+        <div className="flex shrink-0 items-center gap-3">
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className={DETAIL_HEAD_BUTTON}
+            aria-label="关闭详情"
+            title="关闭 (Esc)"
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </div>
+      </div>
+      <div role="alert" className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground">
+        <p className="max-w-md break-words">{message || "网络错误"}</p>
+        {onRetry && <Button variant="outline" size="sm" onClick={onRetry}>重试</Button>}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 详情页的骨架：按详情页真实的那几块摆（标题行 + 规格格 + 工具栏 + 六张资源图 / 一张延迟卡），
  * 不是一枚 `h-96`。它露面的场景只有一个 —— 点开时图表 chunk 还没到（见下面 warmDetail），
  * 所以它的高度必须跟加载完的内容一样，否则那一下会「先塌再撑」。
  *
  * 尺寸不另立一套，全跟着详情页自己那几块的类走：`dt` text-xs(16) + `dd` text-sm(20)、
- * 页签 py-1 + text-xs = 24、图块 = 小标题 mb-2 + `h-40`、五张图之间 space-y-5、
+ * 页签 py-1 + text-xs = 24、图块 = 小标题 mb-1.5 + `h-32`（128）、六张图之间 gap-3.5、
  * 规格格那层用同一套 grid 断点。于是手机上（一列）与桌面上（三列）都自动对上。
  *
- * ★两处「差一块就差几十 px」的地方（都踩过，护栏 verify_detail_preload 会照出来）：
- *   ① **五张图是页签块的兄弟、不是孩子** —— 嵌进去的话，页签与图之间那 16px 变成 8px，
- *      整页少 8px；（2026-10-06 修）
+ * ★「差一块就差几十 px」的地方（都踩过，护栏 verify_detail_preload 会照出来）：
+ *   ① **图区是工具栏的兄弟、不是孩子** —— 真实页里两者之间是 `space-y-4`（16px），
+ *      嵌进去就少 16px；
  *   ② **规格格数与真实页同源**（2026-10-15 修 TCP / UDP 连接那格；2026-10-20 再改一轮）——
- *      真实页现在：**有 metrics 时 9 格**（系统、架构、负载、CPU、内存 / 交换分区、硬盘、
+ *      真实页：**有 metrics 时 9 格**（系统、架构、负载、CPU、内存 / 交换分区、硬盘、
  *      TCP / UDP 连接、今日流量、在线时间），**metrics 缺时 7 格**（负载与连接数隐身）。
- *      骨架必须摆同样的格数：桌面三列时 7 格与 9 格都是三行、看不出差；手机一列就差两行（96px），
- *      verify_detail_preload 的手机档会照出来。
- *      判法与真实页同源（那边 `const m = node.metrics`）：`metrics` 在才画那两格（离线机器它们隐身、
- *      真实页也是 7 格），所以由调用方按 `node.metrics` 传入。
+ *      骨架必须摆同样的格数：桌面三列时 7 格与 9 格都是三行、看不出差；手机一列就差两行（96px）。
+ *      判法与真实页同源：`metrics` 在才画那两格，由调用方按 `node.metrics` 传入；
+ *      列表还没回时（loading）乐观按 9 格摆。
+ *   ③ **页签形状**：`?tab=latency` 深链 / 翻页时骨架画一张 320px 延迟卡（不是六张资源卡），
+ *      由 `latency` 传入（调用方读地址栏）；否则桌面会 856 → 632 塌一下。
  *
  * （2026-10-16：详情页删了备注块——备注只显示在卡片上——骨架里那一块也一并撤掉。）
  */
-function DetailSkeleton({ hasConnections = false }: { hasConnections?: boolean }) {
+function DetailSkeleton({ hasConnections = true, latency = false }: { hasConnections?: boolean; latency?: boolean }) {
   return (
-    <div className="space-y-4" aria-busy="true">
-      <div className="flex items-center gap-2">
-        <Skeleton className="size-6 shrink-0 rounded-[3px]" />
-        <Skeleton className="h-7 w-44" />
+    <div className="space-y-4" aria-busy="true" data-detail-content>
+      {/* 悬浮层的标题栏：旗子 + 名字 + 右上角三枚操作键（上一个 / 下一个 / 关闭）。
+          操作键与真实详情页同一副 32px 方框，加载完高度不跳。 */}
+      <div className="detail-head">
+        <div className="flex min-w-0 items-center gap-2">
+          <Skeleton className="size-6 shrink-0 rounded-[3px]" />
+          <Skeleton className="h-7 w-44" />
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          <Skeleton className="size-8 rounded-full" />
+          <Skeleton className="size-8 rounded-full" />
+          <Skeleton className="size-8 rounded-full" />
+        </div>
       </div>
-      <div className="grid gap-x-6 gap-y-3 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-x-6 gap-y-3.5 md:grid-cols-2 lg:grid-cols-3">
         {(hasConnections ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : [0, 1, 2, 3, 4, 5, 6]).map((i) => (
           <div key={i} className="min-w-0">
             <Skeleton className="h-4 w-12" />
@@ -87,7 +347,7 @@ function DetailSkeleton({ hasConnections = false }: { hasConnections?: boolean }
 
       {/* 与真实页同形（2026-12-31 起页签与量程并成一条工具栏）：桌面一行、窄屏自动折成两行；
           骨架也走 flex-wrap，否则桌面骨架会比真页高出一行量程（32px）——verify_detail_preload 照得出来。 */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3.5">
         <div className="flex gap-1">
           <Skeleton className="h-6 w-12" />
           <Skeleton className="h-6 w-16" />
@@ -98,22 +358,29 @@ function DetailSkeleton({ hasConnections = false }: { hasConnections?: boolean }
           ))}
         </div>
       </div>
-      {/* 六张资源图（2026-10-30 起加「进程」、两列三排）：整页详情的默认页签就是它，所以骨架照它的高度来。
-          ★它是上面那个页签块的**兄弟**（真实页里也是），别嵌进去。
-          ★2026-10-16：这一层原来误用 `space-y-3`（真实页是 `space-y-5`，四张图就差 24px ——
-          恰好贴着护栏 ±24 的容差边缘没被照出来）；加第五张图后差额会到 32px，一并改对。 */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          // 每块都照**白卡**摆（正文里的 Panel 2026-10-15 起就是卡）：
-          // 卡壳 = rounded-2xl + 1px 描边 + px-4 py-3，里面 卡头（h-5 + mb-2，2026-12-31 起
-          // 带右侧当前读数、行高 20）+ h-40 图，合计 12+28+160+12+2 = 214px。高度不硬编码，
-          // 跟着这几层自己长——改卡壳时两边一起改。
-          <div key={i} className="rounded-2xl border bg-card px-4 py-3 shadow-lg shadow-border/60 dark:shadow-none">
-            <Skeleton className="mb-2 h-5 w-16" />
-            <Skeleton className="h-40 w-full" />
+      {/* 图区（2027-01-02 起页签恢复两页）：默认「资源」六张白卡；`?tab=latency` 时是一张 320px
+          延迟卡。两者都是上面工具栏的**兄弟**（真实页里也是），别嵌进去。 */}
+      {latency ? (
+        <div className="h-80">
+          <div className="flex h-full min-h-0 flex-col rounded-2xl border bg-card px-3.5 py-2 shadow-sm shadow-border/50 dark:shadow-none">
+            <Skeleton className="mb-1.5 h-5 w-16 shrink-0" />
+            <Skeleton className="min-h-0 w-full flex-1" />
           </div>
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div className="grid gap-3.5 lg:grid-cols-2">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            // 每块都照**白卡**摆（正文里的 Panel 2026-10-15 起就是卡）：
+            // 卡壳 = rounded-2xl + 1px 描边 + px-3.5 py-2，里面 卡头（h-5 + mb-1.5，2026-12-31 起
+            // 带右侧当前读数、行高 20）+ h-32 图，合计 8+20+6+128+8+2 = 172px。高度不硬编码，
+            // 跟着这几层自己长——改卡壳时两边一起改。
+            <div key={i} className="rounded-2xl border bg-card px-3.5 py-2 shadow-sm shadow-border/50 dark:shadow-none">
+              <Skeleton className="mb-1.5 h-5 w-16" />
+              <Skeleton className="h-32 w-full" />
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -121,6 +388,10 @@ function DetailSkeleton({ hasConnections = false }: { hasConnections?: boolean }
 // `/node/{id}` is a real page: it survives a reload, can be linked to, and back
 // leaves the detail view rather than the site. The hub serves index.html for any
 // unknown path, so no server-side route is required.
+//
+// 详情现在是**悬浮层**（盖在列表上的一层，见 DetailOverlay）：地址栏照旧是 `/node/{id}`，
+// 所以书签、刷新、别人分享的链接都还落在同一台机器上；但开合它不再滚页面 —— 列表停在
+// 原来的位置，关掉就回到原处。
 //
 // ★（2026-10-16）搜索整个删掉后，地址栏只剩两个地址：列表是 `/`、详情是 `/node/{id}`。
 //   没有别的状态要复原，「后退 / 前进」就只是把 id 从路径里读回来。
@@ -132,18 +403,18 @@ function useNodeRoute() {
   }, [])
   return [
     id,
-    (next: number | null) => {
-      // 平台决定路径形态（CFSM 是 hash 路由 `#/` 与 `#/server/<uuid>`）。
-      const target = next === null ? listUrl() : detailUrl(next)
-      // ★同址不 push（2026-10-15 审出来）：站名按钮在列表页点一下也会 push 一条与当前逐字相同的
-      //   记录，之后「后退」第一次看着像没反应（URL 没变、页面没动）。相同就只回到顶部。
-      // ★（2026-10-16 审出）判据只看 pathname、不看查询串：搜索删掉后列表地址可能残留 `?q=…`
-      //   （老书签 / 历史条目），带着查询串比会把「同一个列表」当换址、再 push 一条死记录。
-      //   详情页 `?tab=` 由页签自己写，也不该参与这里的判断。
-      const same = __CFSM__ ? target === (location.hash || "#/") : target === location.pathname
-      if (!same) history.pushState({}, "", target)
+    (next: number | null, replace = false) => {
+      // 详情页 `?tab=` 由页签自己写（hash 路由下在 `#/server/<uuid>?tab=latency`）：
+      // 翻上一台 / 下一台时把当前页签带到新地址上（replace，不塞一串节点记录）。
+      const tab = readRouteQuery().get("tab") === "latency" ? "latency" : null
+      const target = next === null ? listUrl() : detailUrl(next, next !== null && replace ? tab : null)
+      // 同址不 push（站名按钮在列表页点一下也会到这儿：列表是 `#/` 或 `/`）。
+      const current = __CFSM__ ? location.hash || "#/" : location.pathname
+      if (target !== current) {
+        if (replace) history.replaceState(history.state, "", target)
+        else history.pushState({ detailFromList: true }, "", target)
+      }
       setId(next)
-      scrollTo(0, 0)
     },
   ] as const
 }
@@ -182,8 +453,8 @@ function useTheme(siteTheme: "system" | "dark" | "light" = "system") {
     }
   })
   const system = useSyncExternalStore(subscribeSystemDark, readSystemDark)
-  // 默认跟站点外观（CFSM 的 preferred_theme）走，没有站点那档时就是访客的系统；
-  // 访客点过那枚图标（localStorage 里有 `theme`）就以他的为准。
+  // 默认跟访客的系统走；访客点过那枚图标（localStorage 里有 `theme`）就以他的为准。
+  // （1.6.0 起没有任何站点设置项，这里已经没有「站长那一档」可读。）
   const siteDark = siteTheme === "dark" ? true : siteTheme === "light" ? false : system
   const dark = saved ? saved === "dark" : siteDark
 
@@ -338,10 +609,46 @@ export default function App() {
     return hasData(b) - hasData(a) || a.sort - b.sort || a.id - b.id
   }), [nodes])
   const selected = sorted.find((n) => n.id === open)
+  const detailOpen = open !== null
+
+  // 悬浮层打开时锁住底下的列表：页面不滚、指针也不会穿透到卡片上。关掉即恢复原滚动位置。
+  // ★打开时把 scrollbar-gutter 也收回（见 index.css）—— 遮罩后的列表会在模糊层下横向挪约 7px，
+  //   换来遮罩铺满整视口、面板严格居中（若保留 stable，遮罩右缘会漏 15px、面板偏 7px）。
+  useEffect(() => {
+    if (!detailOpen) return
+    const root = document.documentElement
+    root.classList.add("detail-open")
+    return () => root.classList.remove("detail-open")
+  }, [detailOpen])
 
   /** 进详情 / 回列表。 */
   const openNode = (id: number) => go(id)
-  const openList = () => go(null)
+  const openList = () => {
+    if (!detailOpen) {
+      // 列表页点站名：回顶部（原有行为）。
+      scrollTo(0, 0)
+      return
+    }
+    // 关悬浮层：从列表点进来的就 `history.back()` 退回那条列表记录（不往历史里多塞一条 "/"，
+    // 关掉之后按后退不会又弹回来）；直链打开的（history.state 空）把 /node/x 换成 /。
+    if ((history.state as { detailFromList?: boolean } | null)?.detailFromList) {
+      history.back()
+      return
+    }
+    go(null, true)
+  }
+  /**
+   * 悬浮层右上角的「上一个 / 下一个」：按列表里看得见的次序走（与卡片同序，离线沉底那套
+   * 也算在内），到头回绕。地址栏用 replace 换 id —— 翻十台不会在历史里塞十条节点记录，
+   * 关掉就一步退回列表（与「打开」那一步的 pushState 成对）。
+   */
+  const stepNode = (delta: number) => {
+    if (!selected || sorted.length < 2) return
+    const at = sorted.findIndex((n) => n.id === selected.id)
+    if (at < 0) return
+    const next = sorted[(at + delta + sorted.length) % sorted.length]
+    go(next.id, true)
+  }
 
   // `/node/{id}` is a page people bookmark and share, so the tab needs the node's
   // name. The site name rather than a fixed string, since the hub lets an operator
@@ -386,7 +693,7 @@ export default function App() {
     // 纵向排下来、页脚吊在最后（main 吃满剩余高度）：机器少、内容比一屏短时，
     // 署名也落在屏幕的右下角，而不是紧贴在列表底下浮在半空中。
     <div className="flex min-h-svh flex-col">
-      <header className="sticky top-0 z-10 border-b bg-background/80 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b bg-background/80 backdrop-blur" inert={detailOpen}>
         {/* ★ 窄屏的横向余量很紧（390 宽上这一行原本要 407px，整页因此能横向拖动）。现在按
             「**站名优先展开、图标自己滑**」分：站名那格 max-w-[55%]（正常名字完整显示，
             只有长到离谱才轮到 truncate），剩下几枚图标装进一条能横向滑动的条带里 ——
@@ -451,51 +758,55 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1080px] flex-1 space-y-5 px-4 py-4 sm:px-6">
-        {/* CFSM 版：WS 到 `frontend_ws_timeout_minutes` 后主动断开并等访客表态（不静默重连）。 */}
-        {__CFSM__ && paused && (
-          <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-            <span>实时连接已超时：实时连接已达到时限并断开，是否继续接收实时更新？</span>
-            <span className="inline-flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={resume}>继续</Button>
-              <Button variant="ghost" size="sm" onClick={dismiss}>关闭</Button>
-            </span>
-          </div>
-        )}
-        {error && (__CFSM__ ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
-            <span>{error}</span>
-            <Button variant="outline" size="sm" onClick={retry}>重试</Button>
-          </div>
-        ) : (
-          <p role="alert" className="text-sm text-destructive">{error}</p>
-        ))}
-
-        {open !== null ? (
-          !nodes ? (
-            <DetailSkeleton />
-          ) : selected ? (
-            <Suspense fallback={<DetailSkeleton hasConnections={!!selected.metrics} />}>
-              {/* 整页详情：保留天数要一起给它（时间范围那排按钮按它生成）。 */}
-              <NodeDetail node={selected} historyDays={me.history_days} />
-            </Suspense>
+      <main className="mx-auto w-full max-w-[1080px] flex-1 px-4 py-4 sm:px-6">
+        {/* 列表整块留在页面里（悬浮层只是盖在上面）：关掉时底下的滚动位置、卡片顺序原样还在。
+            打开时给它 `inert`，指针与键盘都不再摸得到它。 */}
+        <div inert={detailOpen} className="space-y-5">
+          {/* CFSM 版：WS 到 `frontend_ws_timeout_minutes` 后主动断开并等访客表态（不静默重连）。 */}
+          {__CFSM__ && paused && (
+            <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              <span>实时连接已超时：实时连接已达到时限并断开，是否继续接收实时更新？</span>
+              <span className="inline-flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={resume}>继续</Button>
+                <Button variant="ghost" size="sm" onClick={dismiss}>关闭</Button>
+              </span>
+            </div>
+          )}
+          {error && (__CFSM__ ? (
+            <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+              <span>{error}</span>
+              <Button variant="outline" size="sm" onClick={retry}>重试</Button>
+            </div>
           ) : (
-            <p className="py-16 text-center text-sm text-muted-foreground">
-              节点不存在或未公开。<button className="underline" onClick={openList}>返回列表</button>
-            </p>
-          )
-        ) : !nodes ? (
-          // 还在等节点列表：骨架与卡片网格同一版式。
-          // 高度跟着卡片来 —— 2026-10-20 卡片改成「三格读数（CPU / 内存 / 存储）+ 第四格两行速率」、
-          // 撤掉负载、整行上传下载与「网络」表名，流量行按参考站改成「左流量 ↕ 重置周期 ⟳ +
-          // 右已用/额度」、列表改成 1440 三列之后，卡片在桌面上 ~336×186（底注行恒定占位），骨架取 186 去贴（见 tools/verify_card_form）。
-          <div className="card-grid">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-[186px] rounded-2xl" />
-            ))}
-          </div>
-        ) : (
-          <NodeList nodes={sorted} onOpen={openNode} onWarm={warmDetail} />
+            <p role="alert" className="text-sm text-destructive">{error}</p>
+          ))}
+
+          {!nodes ? (
+            // 还在等节点列表：骨架与卡片网格同一版式。
+            // 高度跟着卡片来 —— 2026-10-20 卡片改成「三格读数（CPU / 内存 / 存储）+ 第四格两行速率」、
+            // 撤掉负载、整行上传下载与「网络」表名，流量行按参考站改成「左流量 ↕ 重置周期 ⟳ +
+            // 右已用/额度」、列表改成 1440 三列之后，卡片在桌面上 ~336×186（底注行恒定占位），骨架取 186 去贴（见 tools/verify_card_form）。
+            <div className="card-grid">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-[186px] rounded-2xl" />
+              ))}
+            </div>
+          ) : (
+            <NodeList nodes={sorted} onOpen={openNode} onWarm={warmDetail} />
+          )}
+        </div>
+
+        {detailOpen && (
+          <DetailOverlay
+            node={selected ?? null}
+            loading={!nodes}
+            error={error}
+            onRetry={retry}
+            historyDays={me.history_days}
+            canStep={sorted.length > 1}
+            onClose={openList}
+            onStep={stepNode}
+          />
         )}
       </main>
 
@@ -514,7 +825,7 @@ export default function App() {
           10.5px、字重 400、字距 0.22em、muted-foreground；不加粗不加深，也不加引线；
           整串仍是源码仓库链接，悬停转前景色（不画下划线）；末尾字距用负 margin 抵消。
           样式见 index.css 的 .theme-credit。 */}
-      <footer className="mx-auto mt-2 w-full max-w-[1080px] border-t px-4 pb-5 pt-4 sm:mt-0 sm:border-t-0 sm:px-6 sm:pb-5 sm:pt-1">
+      <footer className="mx-auto mt-2 w-full max-w-[1080px] border-t px-4 pb-5 pt-4 sm:mt-0 sm:border-t-0 sm:px-6 sm:pb-5 sm:pt-1" inert={detailOpen}>
         <p className="theme-credit text-center sm:text-right">
           {/* ★REPO_URL 是常量（非空），原来那个三元里的 else 分支永远走不到 —— 2026-10-18 删。 */}
           <a href={REPO_URL} target="_blank" rel="noreferrer" aria-label={`Kenso · ${SITE_KIND_LABEL}源码仓库`} title={`Kenso — ${SITE_KIND_LABEL} · 查看源码`}>

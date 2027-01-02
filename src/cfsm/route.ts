@@ -48,7 +48,9 @@ export function replaceHashQuery(mutate: (params: URLSearchParams) => void, path
   mutate(params)
   const qs = params.toString()
   const next = `#${path ?? cur.path}${qs ? `?${qs}` : ""}`
-  history.replaceState({}, "", next)
+  // ★原样带回 history.state：App 打开悬浮层时写了 `{ detailFromList: true }`；传 `{}` 会抹掉它，
+  //   关闭便走 replace 而不是 history.back()，历史里多留一条死记录。
+  history.replaceState(history.state, "", next)
 }
 
 export function hashListUrl(): string {

@@ -220,6 +220,9 @@ export function useNodes() {
   // on the fallback fetch the reconnect starts; a close allows a client to
   // re-query its state but cannot compel it.
   const [closed, setClosed] = useState(false)
+  // 冷启动直链打开 /node/{id} 而节点列表没取到时，浮层里给一枚「重试」：+1 让下面的效果整个重跑
+  // （收掉旧连接/定时器，重新拉一次 /api/nodes）。
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let socket: WebSocket | null = null
@@ -418,7 +421,13 @@ export function useNodes() {
       if (retry) clearTimeout(retry)
       if (beat) clearInterval(beat)
     }
-  }, [])
+  }, [reloadKey])
 
-  return { nodes, error, closed }
+  return {
+    nodes, error, closed,
+    reload: () => {
+      setError(null)
+      setReloadKey((k) => k + 1)
+    },
+  }
 }

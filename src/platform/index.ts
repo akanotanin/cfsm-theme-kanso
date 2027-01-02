@@ -35,7 +35,7 @@ export const api = __CFSM__ ? cfsmApi : monitorApi
 
 function useMonitorNodesCompat(_openId?: number | null): NodesHook {
   const r = useMonitorNodes()
-  return { ...r, stalled: false, retry: () => {} }
+  return { nodes: r.nodes, error: r.error, closed: r.closed, stalled: false, retry: r.reload }
 }
 export const useNodes: (openId?: number | null) => NodesHook = __CFSM__ ? useCfsmNodes : useMonitorNodesCompat
 
@@ -103,7 +103,8 @@ export function replaceRouteTab(tab: "latency" | null): void {
   const url = new URL(location.href)
   if (tab === "latency") url.searchParams.set("tab", "latency")
   else url.searchParams.delete("tab")
-  history.replaceState({}, "", url)
+  // ★原样带回 history.state（App 写的 `{ detailFromList: true }`）。
+  history.replaceState(history.state, "", url)
 }
 
 export function listUrl(): string {
